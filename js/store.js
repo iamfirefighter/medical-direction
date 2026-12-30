@@ -63,3 +63,13 @@ export function room(db, id, get = (...a) => fetch(...a)) {
     },
   };
 }
+
+// 의사 목록은 하나다. 구급대는 자기 방을 올리기만 하고, 읽는 것은 의사 번호를 아는 기기만 된다. 번호는 저장소 규칙에만 적혀 있다.
+export function inbox(db, get = (...a) => fetch(...a)) {
+  const ask = async (path, opt, more = '') => { const r = await get(`${db}/${path}.json${more}`, { signal: cutoff(WAIT_MS), ...opt }); if (!r.ok) throw Object.assign(new Error(`저장소 ${r.status}`), { status: r.status }); return r.json(); };
+  return {
+    post: id => ask(`inbox/${id.slice(0, 36)}`, { method: 'PUT', body: JSON.stringify({ k: id.slice(36), ts: TS }) }),      // 답을 못 받아 다시 보내도 한 건이다
+    async list(code) { const v = await ask('inbox', {}, `?orderBy=${encodeURIComponent('"$key"')}&endAt=${encodeURIComponent(`"z${code}"`)}`); return Object.entries(v ?? {}).map(([pub, x]) => ({ id: pub + x.k, at: x.ts })); },
+    drop: id => ask(`inbox/${id.slice(0, 36)}`, { method: 'DELETE' }),
+  };
+}

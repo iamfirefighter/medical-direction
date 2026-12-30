@@ -1,12 +1,13 @@
 // 시작과 화면 바꾸기. 소속·공용폰 번호·내가 만든 방은 이 휴대폰에만 둔다.
 import { el, button, show, settle, guardTaps } from './dom.js';
 import { DB, TEST } from './config.js';
-import { newId, roomId, isRoom, roomLink, viewLink, isView, parseRoom, cleanPhone, roleOf } from './link.js';
-import { room } from './store.js';
+import { newId, roomId, isRoom, roomLink, viewLink, isView, parseRoom, cleanPhone, roleOf, cleanCode } from './link.js';
+import { room, inbox } from './store.js';
 import { outbox } from './outbox.js';
 import { compose } from './compose.js';
 import { talk } from './talk.js';
-import { desk, watchAll, turn } from './desk.js';
+import { desk, watchAll, turn, unheard } from './desk.js';
+import * as bell from './bell.js';
 import { clock } from './record.js';
 import { lostGiven } from './thread.js';
 
@@ -22,7 +23,16 @@ export const myRooms = () => allRooms().map(r => r.id);
 let got = [];
 const deskRooms = () => { const a = load('air-desk', null), mine = myRooms(); return (Array.isArray(a) ? a : got).filter(x => isRoom(x?.id) && !mine.includes(x.id)); };
 const setDesk = f => { got = f(deskRooms()); keep('air-desk', got.length ? got : null); };
-const dropDesk = id => { forget(id); box.clear(id); setDesk(a => a.filter(x => x.id !== id)); };
+const ended = new Set();
+const dropDesk = id => { const m = deskMe(); ended.add(id); forget(id); box.clear(id); setDesk(a => a.filter(x => x.id !== id)); if (m) inbox(DB).drop(id).catch(() => {}); };
+// 의사 번호를 넣은 기기면 구급대가 올린 새 요청을 받아 목록에 넣는다.
+const deskMe = () => cleanCode(load('air-desk-me', null)?.code);
+async function pull() {
+  const m = deskMe(); if (!m) return;
+  const got = await inbox(DB).list(m), have = new Set([...allDesk(), ...myRooms()]), more = got.filter(x => isRoom(x.id) && !have.has(x.id) && !ended.has(x.id));
+  if (more.length) setDesk(a => [...a, ...more.filter(x => !a.some(y => y.id === x.id))]);
+}
+const allDesk = () => deskRooms().map(x => x.id);
 const openRooms = () => allRooms().filter(x => !x.closing && Date.now() - x.at < DAY);
 // 서버에서 지운 것이 확인될 때까지 방 번호를 적어 둔다(closing). 못 지웠으면 다음에 앱을 열 때 다시 지운다.
 async function wipe(id) {
@@ -67,6 +77,7 @@ const forget = id => { try { for (const k of ['draft', 'ask', 'name']) sessionSt
 
 function drawHome() {
   const set = load('air-set', {}), draft = freshDraft();
+  if (!set.unit && deskMe()) { setUrl('#list'); return drawDesk(); }
   if (!set.unit || !cleanPhone(set.phone)) return settings();
   homePage('항공 의료지도', el('h2', {}, set.unit),
     draft && button(draft.out ? '보내던 요청 이어서 보내기' : '쓰던 것 이어서 쓰기', () => go(write), 'go'), button('새 의료지도', () => { if (draft?.out) wipe(draft.out.id); keep('air-draft', null); go(write); }, draft ? '' : 'go'),
@@ -75,20 +86,35 @@ function drawHome() {
 }
 // 의사 목록 화면. 구급대 휴대폰의 첫 화면에는 나오지 않는다.
 function drawDesk() {
-  leave = desk(root, { rooms: deskRooms, read: id => room(DB, id).read(), pending: id => box.list(id), tag, onGone: dropDesk, onOpen: id => { setUrl(`#r=${id}`); start(); } });
+  leave = desk(root, { rooms: deskRooms, me: !!deskMe(), pull, bell, onRegister: () => go(register), onForget: () => go(unregister), read: id => room(DB, id).read(), pending: id => box.list(id), tag, onGone: dropDesk, onOpen: id => { setUrl(`#r=${id}`); start(); } });
 }
 const toDesk = () => { setUrl('#list'); start(); };
+function register() {
+  const code = el('input', { type: 'tel', inputmode: 'numeric', maxlength: 16, autocomplete: 'off' }), err = el('p', { cls: 'err', role: 'alert' });
+  const ok = button('목록 받기', async () => {
+    const c = cleanCode(code.value); if (!c) { err.textContent = '의사 번호는 숫자 12자리입니다.'; return; }
+    ok.disabled = true; err.textContent = '번호를 확인하는 중입니다.';
+    try { await inbox(DB).list(c); } catch (e) { ok.disabled = false; err.textContent = e.status === 401 || e.status === 403 ? '번호가 맞지 않습니다. 다시 확인해 주세요.' : '인터넷이 끊겨 확인하지 못했습니다. 다시 눌러 주세요.'; return; }
+    if (!ok.isConnected) return; keep('air-desk-me', { code: c });
+    if (!deskMe()) { ok.disabled = false; err.textContent = '이 기기에는 저장할 수 없습니다. 비공개 창이면 일반 창에서 열어 주세요.'; return; } toDesk();
+  }, 'go');
+  homePage('의사 번호 넣기', el('label', {}, '의사 번호 12자리', code), el('p', { cls: 'dim' }, '처음 한 번만 넣습니다. 넣으면 이 기기에서 모든 구급대의 환자 내용이 보입니다. 다른 사람도 쓰는 컴퓨터에는 넣지 마세요.'), err, ok, button('뒤로가기', toDesk, '', { 'data-back': '' }));
+}
+function unregister() {
+  homePage('그만 받기', el('p', {}, '이 기기의 의사 번호와 목록을 지웁니다. 구급대의 의료지도는 지워지지 않습니다. 번호를 다시 넣으면 또 받을 수 있습니다.'),
+    button('그만 받기', () => { keep('air-desk-me', null); setDesk(() => []); toDesk(); }, 'stop'), button('뒤로가기', toDesk, '', { 'data-back': '' }));
+}
 // 한 구급대와 이야기하는 동안에도 다른 구급대가 기다리는지 살핀다.
-const othersOf = id => tell => watchAll({ rooms: () => deskRooms().filter(x => x.id !== id), read: x => room(DB, x).read(), onGone: dropDesk, onChange: all => tell(all.filter(x => x.state && turn(x.state).kind === 'wait').length) });
+const othersOf = id => tell => { const ring = bell.ringing(20000); return watchAll({ rooms: () => deskRooms().filter(x => x.id !== id), pull, awake: bell.ready, read: x => room(DB, x).read(), onGone: dropDesk, onChange: all => { if (ring(unheard(all), Date.now())) bell.ding(); tell(all.filter(x => x.state && turn(x.state).kind === 'wait').length); } }); };
 
 function settings() {
   const set = load('air-set', {}), err = el('p', { cls: 'err', role: 'alert' });
   const unit = el('input', { maxlength: 30, value: set.unit ?? '', placeholder: '예: ○○항공구급대' }), phone = el('input', { type: 'tel', inputmode: 'tel', maxlength: 20, value: set.phone ?? '', autocomplete: 'off' });
-  homePage('항공 의료지도', !set.unit && deskRooms().length ? button(`받은 의료지도 목록 ${deskRooms().length}곳`, toDesk, 'go') : null, el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다. 의사는 이 화면이 필요 없습니다. 문자로 받은 링크를 눌러 주세요.'), err,
+  homePage('항공 의료지도', el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다. 의사는 이 화면이 필요 없습니다. 아래 [의사용 목록 열기]나 문자로 받은 링크를 눌러 주세요.'), err,
     button('저장', () => {
       if (!unit.value.trim()) { err.textContent = '소속을 적어 주세요.'; return; } if (!cleanPhone(phone.value)) { err.textContent = '전화번호를 확인해 주세요.'; return; }
       keep('air-set', { unit: unit.value.trim(), phone: cleanPhone(phone.value) }); go(drawHome);
-    }, 'go'));
+    }, 'go'), !set.unit && button('의사용 목록 열기', toDesk));
 }
 
 // 쓰던 것: 앱이 닫혀도 24시간 동안 이어 쓴다. 보내기 시작했으면(out) 같은 번호로 이어 보내 두 번 만들지 않는다.
@@ -112,6 +138,7 @@ function deliver(out) {
       await r.open(out.unit);
       setRooms(a => a.some(x => x.id === out.id) ? a : [{ id: out.id, at: out.pressedAt, unit: out.unit }, ...a]);
       await r.putPatient(out.pid, { ...out.patient, late: late() }); await r.putItem(out.qid, { ...out.request, late: late() });
+      let listed = true; try { await inbox(DB).post(out.id); } catch (e) { if (e.status !== 401) throw e; listed = false; } setRooms(a => a.map(x => (x.id === out.id ? { ...x, listed } : x)));
       keep('air-draft', null); if (!live) return;
       setUrl(`#r=${out.id}`); go(() => openRoom(out.id, true));
     } catch (e) {
@@ -132,7 +159,7 @@ export function openRoom(link, opening = false) {
     try {
       const s = await r.read(); if (!live) return; if (!s) return closed();
       const doctor = role === 'doctor'; if (doctor) setDesk(a => a.some(x => x.id === id) ? a : [...a, { id, at: s.made, unit: s.unit }]);
-      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onList: doctor && toDesk, others: doctor && othersOf(id), onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
+      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onList: doctor && toDesk, others: doctor && othersOf(id), ding: doctor && bell.ding, listed: allRooms().find(x => x.id === id)?.listed, onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
     } catch (e) { if (!live) return; if (e.status === 401) return closed(); if (wait.isConnected) { const phone = role === 'crew' ? phoneNow() : ''; page(el('p', { cls: 'note', role: 'alert' }, '인터넷이 끊겼습니다. 다시 잇는 중입니다.'), phone && el('a', { cls: 'btn go', href: `tel:${phone}` }, '전화하기')); } timer = setTimeout(first, 3000); }
   })();
 }
