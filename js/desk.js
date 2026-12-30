@@ -49,20 +49,21 @@ export function watchAll({ rooms, read, onChange, onGone, pull = async () => {},
 
 const STATE = { wait: '답 기다림', sent: '답 보냄 · 대원 확인 전', ok: '대원이 확인함' };
 // me: 의사 번호를 넣은 기기인가 · pull: 새 요청 받아 오기 · bell: 소리
-export function desk(root, { rooms, read, pull, pending, tag, me, bell, onOpen, onGone, onRegister, onForget }) {
+export function desk(root, { rooms, read, pull, pending, tag, me, bell, onOpen, onGone, onRegister, onForget, onHome }) {
   const list = el('div', { cls: 'stack' }), off = el('div', { cls: 'off', role: 'alert', hidden: true }), head = el('p', { cls: 'state', role: 'status' }), title = document.title;
   const wake = el('p', { cls: 'note', hidden: true }, '기기가 잠들면 소리로 알릴 수 없습니다. 설정에서 자동 꺼짐 시간을 늘려 주세요.');
+  const renew = el('div', { cls: 'stack', hidden: true }, button('의사 번호 다시 넣기', onRegister, 'go'));
   const sound = el('div', { cls: 'stack' }), ring = bell.ringing(0);
   let drawn = '', known = null, over = false, lock = null, loud = null;
-  const about = me ? el('div', { cls: 'link' }, button('이 기기에서 그만 받기', onForget))
-    : el('div', { cls: 'link' }, el('p', {}, '의사 번호를 한 번 넣으면 구급대의 요청이 여기에 저절로 뜹니다. 의료지도의사 자리에서만 넣으세요.'), button('의사 번호 넣기', onRegister, 'go'));
-  show(root, el('div', { cls: 'page desk' }, el('div', { cls: 'top' }, el('div', {}, el('h1', {}, '의료지도 목록'), head), tag()), off, sound, wake, list, el('p', { cls: 'dim' }, '구급대가 종료하면 목록에서 없어집니다.'), about));
+  const about = me ? el('div', { cls: 'link' }, button('처음 화면으로', onHome), button('이 기기에서 그만 받기', onForget))
+    : el('div', { cls: 'link' }, el('p', {}, '의사 번호를 한 번 넣으면 구급대의 요청이 여기에 저절로 뜹니다. 의료지도의사 자리에서만 넣으세요.'), button('의사 번호 넣기', onRegister, 'go'), button('처음 화면으로', onHome));
+  show(root, el('div', { cls: 'page desk' }, el('div', { cls: 'top' }, el('div', {}, el('h1', {}, '의료지도 목록'), head), tag()), off, renew, sound, wake, list, el('p', { cls: 'dim' }, '구급대가 종료하면 목록에서 없어집니다.'), about));
   function drawSound() {
     if (loud === bell.ready()) return; loud = bell.ready();
     show(sound, loud ? el('p', { cls: 'dim' }, '소리 켜짐 · 이 화면을 켜 두세요. 기기 소리 크기도 확인하세요.') : [button('소리 켜기', async () => { if (await bell.start()) bell.ding(); else show(sound, el('p', { cls: 'note', role: 'alert' }, '이 기기에서는 소리를 낼 수 없습니다. 문자 소리로 확인하세요.')); drawSound(); }, 'go'), el('p', { cls: 'dim' }, '눌러야 새 요청을 소리로 알립니다. 의사가 열어 볼 때까지 되풀이합니다.')]);
   }
   function draw(all, down, lost) {
-    off.hidden = !down && !lost; off.textContent = lost ? '의사 번호가 바뀌어 새 요청을 받을 수 없습니다. 맨 아래에서 번호를 다시 넣어 주세요.' : '인터넷이 끊겼습니다. 다시 잇는 중입니다.';
+    renew.hidden = !lost; off.hidden = !down && !lost; off.textContent = lost ? '의사 번호가 바뀌어 새 요청을 받을 수 없습니다. [의사 번호 다시 넣기]를 눌러 주세요.' : '인터넷이 끊겼습니다. 다시 잇는 중입니다.';
     drawSound(); if (ring(unheard(all), Date.now())) bell.ding();
     const cards = board(all.map(r => ({ ...r, state: r.state && withPending(r.state, pending(r.id)) }))), wait = cards.filter(x => x.turn?.kind === 'wait'), now = Date.now();
     head.textContent = !cards.length ? '받은 요청이 없습니다' : wait.length ? `${cards.length}곳 가운데 ${wait.length}곳이 답을 기다립니다` : `${cards.length}곳 · 모두 답했습니다`;

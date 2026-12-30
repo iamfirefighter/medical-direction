@@ -94,3 +94,4 @@ button, a.btn { -webkit-user-select:none; user-select:none; -webkit-touch-callou
 .talk .head .list { flex-direction:column; gap:0; padding-inline:12px; line-height:1.2; } .talk .head .list small { font-size:14px; }
 .talk .head > div { flex:1; min-width:0; } .talk .head > button { flex:none; white-space:nowrap; }
 .desk .link { display:grid; gap:8px; border-top:2px solid var(--line); padding:14px 0 20px; } .desk .link .big { font-size:30px; letter-spacing:1px; font-variant-numeric:tabular-nums; }
+.home .who { min-height:96px; font-size:26px; }

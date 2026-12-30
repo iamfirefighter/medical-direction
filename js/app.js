@@ -75,18 +75,26 @@ addEventListener('popstate', e => {
 // 끝난 방의 쓰던 글과 이름을 이 휴대폰에서 지운다.
 const forget = id => { try { for (const k of ['draft', 'ask', 'name']) sessionStorage.removeItem(`air-${k}-${id}`); } catch { /* 저장이 막힌 휴대폰 */ } };
 
+// 처음 화면: 구급대원과 지도의사를 고른다. 한 번 고르면 기억하고, [처음 화면으로]를 누르면 다시 고른다.
+function choose() {
+  setUrl(location.pathname); keep('air-who', null);
+  homePage('항공 의료지도', el('h2', {}, '누구십니까?'), button('구급대원', () => { keep('air-who', 'crew'); go(drawHome); }, 'go who'), button('지도의사', () => { if (!deskMe()) return go(register); keep('air-who', 'doctor'); toDesk(); }, 'go who'));
+}
+const again = () => button('처음 화면으로', () => go(choose));
 function drawHome() {
   const set = load('air-set', {}), draft = freshDraft();
-  if (!set.unit && deskMe()) { setUrl('#list'); return drawDesk(); }
+  const who = load('air-who', null);
+  if (who === 'doctor' && deskMe()) { setUrl('#list'); return drawDesk(); }
+  if (who !== 'crew') return choose();
   if (!set.unit || !cleanPhone(set.phone)) return settings();
   homePage('항공 의료지도', el('h2', {}, set.unit),
     draft && button(draft.out ? '보내던 요청 이어서 보내기' : '쓰던 것 이어서 쓰기', () => go(write), 'go'), button('새 의료지도', () => { if (draft?.out) wipe(draft.out.id); keep('air-draft', null); go(write); }, draft ? '' : 'go'),
     openRooms().length ? el('h2', {}, '진행 중') : null, openRooms().map(r => button([el('small', {}, `${clock(r.at)} 요청`), r.title ?? '의료지도'], () => { setUrl(`#r=${r.id}`); start(); }, 'row')),
-    button('소속과 번호 바꾸기', () => go(settings)));
+    button('소속과 번호 바꾸기', () => go(settings)), again());
 }
 // 의사 목록 화면. 구급대 휴대폰의 첫 화면에는 나오지 않는다.
 function drawDesk() {
-  leave = desk(root, { rooms: deskRooms, me: !!deskMe(), pull, bell, onRegister: () => go(register), onForget: () => go(unregister), read: id => room(DB, id).read(), pending: id => box.list(id), tag, onGone: dropDesk, onOpen: id => { setUrl(`#r=${id}`); start(); } });
+  leave = desk(root, { rooms: deskRooms, me: !!deskMe(), pull, bell, onRegister: () => go(register), onForget: () => go(unregister), onHome: () => go(choose), read: id => room(DB, id).read(), pending: id => box.list(id), tag, onGone: dropDesk, onOpen: id => { setUrl(`#r=${id}`); start(); } });
 }
 const toDesk = () => { setUrl('#list'); start(); };
 function register() {
@@ -96,13 +104,13 @@ function register() {
     ok.disabled = true; err.textContent = '번호를 확인하는 중입니다.';
     try { await inbox(DB).list(c); } catch (e) { ok.disabled = false; err.textContent = e.status === 401 || e.status === 403 ? '번호가 맞지 않습니다. 다시 확인해 주세요.' : '인터넷이 끊겨 확인하지 못했습니다. 다시 눌러 주세요.'; return; }
     if (!ok.isConnected) return; keep('air-desk-me', { code: c });
-    if (!deskMe()) { ok.disabled = false; err.textContent = '이 기기에는 저장할 수 없습니다. 비공개 창이면 일반 창에서 열어 주세요.'; return; } toDesk();
+    if (!deskMe()) { ok.disabled = false; err.textContent = '이 기기에는 저장할 수 없습니다. 비공개 창이면 일반 창에서 열어 주세요.'; return; } keep('air-who', 'doctor'); toDesk();
   }, 'go');
-  homePage('의사 번호 넣기', el('label', {}, '의사 번호 12자리', code), el('p', { cls: 'dim' }, '처음 한 번만 넣습니다. 넣으면 이 기기에서 모든 구급대의 환자 내용이 보입니다. 다른 사람도 쓰는 컴퓨터에는 넣지 마세요.'), err, ok, button('뒤로가기', toDesk, '', { 'data-back': '' }));
+  homePage('의사 번호 넣기', el('label', {}, '의사 번호 12자리', code), el('p', { cls: 'dim' }, '처음 한 번만 넣습니다. 넣으면 이 기기에서 모든 구급대의 환자 내용이 보입니다. 다른 사람도 쓰는 컴퓨터에는 넣지 마세요.'), err, ok, button('뒤로가기', () => go(choose), '', { 'data-back': '' }));
 }
 function unregister() {
   homePage('그만 받기', el('p', {}, '이 기기의 의사 번호와 목록을 지웁니다. 구급대의 의료지도는 지워지지 않습니다. 번호를 다시 넣으면 또 받을 수 있습니다.'),
-    button('그만 받기', () => { keep('air-desk-me', null); setDesk(() => []); toDesk(); }, 'stop'), button('뒤로가기', toDesk, '', { 'data-back': '' }));
+    button('그만 받기', () => { keep('air-desk-me', null); setDesk(() => []); go(choose); }, 'stop'), button('뒤로가기', toDesk, '', { 'data-back': '' }));
 }
 // 한 구급대와 이야기하는 동안에도 다른 구급대가 기다리는지 살핀다.
 const othersOf = id => tell => { const ring = bell.ringing(20000); return watchAll({ rooms: () => deskRooms().filter(x => x.id !== id), pull, awake: bell.ready, read: x => room(DB, x).read(), onGone: dropDesk, onChange: all => { if (ring(unheard(all), Date.now())) bell.ding(); tell(all.filter(x => x.state && turn(x.state).kind === 'wait').length); } }); };
@@ -110,11 +118,11 @@ const othersOf = id => tell => { const ring = bell.ringing(20000); return watchA
 function settings() {
   const set = load('air-set', {}), err = el('p', { cls: 'err', role: 'alert' });
   const unit = el('input', { maxlength: 30, value: set.unit ?? '', placeholder: '예: ○○항공구급대' }), phone = el('input', { type: 'tel', inputmode: 'tel', maxlength: 20, value: set.phone ?? '', autocomplete: 'off' });
-  homePage('항공 의료지도', el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다. 의사는 이 화면이 필요 없습니다. 아래 [의사용 목록 열기]나 문자로 받은 링크를 눌러 주세요.'), err,
+  homePage('항공 의료지도', el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다.'), err,
     button('저장', () => {
       if (!unit.value.trim()) { err.textContent = '소속을 적어 주세요.'; return; } if (!cleanPhone(phone.value)) { err.textContent = '전화번호를 확인해 주세요.'; return; }
       keep('air-set', { unit: unit.value.trim(), phone: cleanPhone(phone.value) }); go(drawHome);
-    }, 'go'), !set.unit && button('의사용 목록 열기', toDesk));
+    }, 'go'), button('뒤로가기', () => go(set.unit ? drawHome : choose), '', { 'data-back': '' }));
 }
 
 // 쓰던 것: 앱이 닫혀도 24시간 동안 이어 쓴다. 보내기 시작했으면(out) 같은 번호로 이어 보내 두 번 만들지 않는다.
