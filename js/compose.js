@@ -116,7 +116,7 @@ export function compose(root, { unit, start, draft, save = () => {}, onDone, onC
     page(isEdit ? '상태 바꾸기' : '고치기', el('div', { cls: 'stack' }, bad && el('p', { cls: 'note' }, bad), diff.length ? el('p', { cls: 'note' }, diff.join(', ')) : null,
       row('활력징후', vitalParts(s.vitals).map(([l, v]) => `${l} ${v}`).join(' · '), () => vitals(again, back)), row('상황', sceneOf(s.scene)?.label, () => scene(again, back)),
       fields.map(f => row(f.label, s.picks[f.id] === undefined ? '' : say({ ...f, named: false, label: '' }, s.picks[f.id]).trim(), () => field(f, again, back)))),
-    isEdit ? [button('그만두기', onCancel), sendEdit()]
+    isEdit ? [button('뒤로가기', onCancel), sendEdit()]
       : [button('다 고쳤음', () => go(steps().length - 1), 'go', { disabled: !!bad })]);
   }
   draw();

@@ -42,7 +42,7 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
   }
   function closeSheet() { if (sheetBox) settle(); sheetBox?.remove(); sheetBox = null; refresh = null; if (state) draw(); }
   const page = (title, body, foot) => { if (!sheetBox) return; settle(); foot[0]?.setAttribute('data-back', ''); show(sheetBox, el('div', { cls: 'page' }, el('div', { cls: 'top' }, el('h1', {}, title), tag()), el('div', { cls: 'stack' }, body), el('div', { cls: 'foot' }, foot))); sheetBox.scrollTop = 0; };
-  const cancel = (t = '그만두기') => button(t, closeSheet);
+  const cancel = (t = '뒤로가기') => button(t, closeSheet);
   function once(text, f, cls = 'go', props) { return button(text, e => { if (e.currentTarget.disabled) return; e.currentTarget.disabled = true; f(); }, cls, props); }
 
   // ── 의사
