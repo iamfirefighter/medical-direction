@@ -12,10 +12,10 @@ import { TEST } from './config.js';
 const tag = () => TEST && el('span', { cls: 'tag' }, '시험용');
 const store = { get: k => { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* 이번 화면에서만 기억 */ } } };
 
-// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · opening: 방금 요청해 문자 창을 열 차례
-export function talk(root, { role, room, box, unit, phone, link, share, opening, subscribe, onClosed, onEnd, onHome }) {
+// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · onList: 의사 목록으로 · others: 답을 기다리는 다른 구급대 수 듣기 · opening: 방금 요청해 문자 창을 열 차례
+export function talk(root, { role, room, box, unit, phone, link, share, opening, subscribe, onClosed, onEnd, onList, others }) {
   const crew = role === 'crew', viewer = role === 'viewer';      // viewer: 문자로 공유받아 보기만 하는 사람
-  let state = null, lastOk = 0, down = false, unseenSince = null, name = store.get(`air-name-${room.id}`), copied = '', over = false, refresh = null, asking = false, seenAt = 0, alertFor = '', alertBox = null;
+  let state = null, lastOk = 0, down = false, unseenSince = null, name = store.get(`air-name-${room.id}`), copied = '', over = false, refresh = null, asking = false, seenAt = 0, alertFor = '', alertBox = null, more = 0;
   const photos = new Map(), nodes = new Map();
   const pending = () => box.list(room.id);
   // 새 글이 오면 맨 아래로. 사용자가 위로 올려 보는 동안에는 그 자리에 둔다.
@@ -150,7 +150,7 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
   function draw() {
     if (!state || over) return;
     const p = pending(), v = withPending(state, p), pt = latestPatient(v), seen = doctorSeen(state);
-    show(head, el('div', { cls: 'head top' }, el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${seen ? 'seen' : ''}` }, crew ? (seen ? '의사가 열어 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(state.made)}${viewer ? ' · 보기만 됩니다' : ''}`)),
+    show(head, el('div', { cls: 'head top' }, onList && button([el('span', {}, '목록'), more ? el('small', {}, `${more}곳 대기`) : null], onList, `list ${more ? 'go' : ''}`, { 'data-back': '' }), el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${seen ? 'seen' : ''}` }, crew ? (seen ? '의사가 열어 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(state.made)}${viewer ? ' · 보기만 됩니다' : ''}`)),
       crew ? button('종료', endForm) : !viewer && button(name ? `의사 ${name}` : '이름 적기', () => needName())));
     const t = vitalTimes(v), groups = new Map();
     for (const [l, x, ids] of vitalParts(pt?.vitals)) { const at = Math.max(...ids.map(i => t[i] ?? 0)), k = at ? clock(at) : ''; groups.set(k, [...(groups.get(k) ?? []), `${l} ${x}`]); }
@@ -214,12 +214,13 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
       draw(); watch.now();
     } else if (e.failed === room.id && e.lane !== 'photo') { down = true; draw(); }
   });
+  const deaf = !others ? () => {} : others(n => { if (n > more) navigator.vibrate?.([300, 150, 300]); if (n !== more) { more = n; draw(); } });
   const beat = setInterval(() => { drawNudge(); if (pending().length) box.flush(); }, 5000);
   let lock = null, warned = false;
   const keepAwake = async () => { if (document.hidden || over) return; try { lock = await navigator.wakeLock.request('screen'); wake.hidden = true; if (over) lock.release(); } catch { if (!warned) { warned = true; wake.hidden = false; setTimeout(() => { wake.hidden = true; }, 10000); } } };
   const online = () => { box.flush(); watch.now(); };
   document.addEventListener('visibilitychange', keepAwake); addEventListener('online', online); keepAwake();
-  function stop() { over = true; document.title = pageTitle; watch(); unsub(); clearInterval(beat); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
+  function stop() { over = true; document.title = pageTitle; watch(); unsub(); deaf(); clearInterval(beat); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
   function closed() { if (over) return; const left = text?.value.trim(); stop(); onClosed(left); }
   if (opening) { const a = sms('문자', ''); a.hidden = true; root.append(a); a.click(); a.remove(); }
   return stop;

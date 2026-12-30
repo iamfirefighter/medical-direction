@@ -86,3 +86,10 @@ button, a.btn { -webkit-user-select:none; user-select:none; -webkit-touch-callou
 /* 큰 글씨로 쓰는 휴대폰에서도 짧은 버튼 글이 한 글자씩 쌓이지 않게 */
 .three button { padding-inline:4px; white-space:nowrap; } .talk .head button { flex:none; max-width:45%; } .talk .head button, .bar .say button { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wide .log li { display:grid; grid-template-columns:3fr 2fr; column-gap:10px; width:100%; } .wide .log li > * { grid-column:1/-1; } .wide .log li > .three { grid-column:1; } .wide .log li > .three + button { grid-column:2; }
+/* 의사 목록 */
+.desk .state { color:#c3cbe2; font-size:17px; } .desk .card { width:100%; padding:12px 14px; justify-content:flex-start; gap:6px; font-weight:500; border-left-width:8px; } .desk .card.wait { border-color:var(--amber); }
+.desk .who { display:flex; justify-content:space-between; align-items:baseline; gap:10px; width:100%; } .desk .who b { font-size:21px; } .desk .who small { flex:none; }
+.desk .turn { font-size:16px; font-weight:700; color:var(--dim); } .desk .turn.wait { background:var(--warn); color:var(--warnink); padding:2px 8px; border-radius:6px; }
+.desk .pt, .desk .last { font-size:17px; line-height:1.4; max-width:100%; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; } .desk .last { font-weight:700; }
+.talk .head .list { flex-direction:column; gap:0; padding-inline:12px; line-height:1.2; } .talk .head .list small { font-size:14px; }
+.talk .head > div { flex:1; min-width:0; } .talk .head > button { flex:none; white-space:nowrap; }

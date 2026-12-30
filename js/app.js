@@ -6,6 +6,7 @@ import { room } from './store.js';
 import { outbox } from './outbox.js';
 import { compose } from './compose.js';
 import { talk } from './talk.js';
+import { desk, watchAll, turn } from './desk.js';
 import { clock } from './record.js';
 import { lostGiven } from './thread.js';
 
@@ -17,6 +18,11 @@ let kept = [];
 const allRooms = () => { const a = load('air-rooms', null); return Array.isArray(a) ? a.filter(x => isRoom(x?.id)) : kept; };
 const setRooms = f => { kept = f(allRooms()); keep('air-rooms', kept); };
 export const myRooms = () => allRooms().map(r => r.id);
+// 의사가 링크를 눌러 연 방. 구급대가 종료하거나 24시간이 지나면 뺀다. 내가 만든 방은 넣지 않는다.
+let got = [];
+const deskRooms = () => { const a = load('air-desk', null), mine = myRooms(); return (Array.isArray(a) ? a : got).filter(x => isRoom(x?.id) && !mine.includes(x.id)); };
+const setDesk = f => { got = f(deskRooms()); keep('air-desk', got.length ? got : null); };
+const dropDesk = id => { forget(id); box.clear(id); setDesk(a => a.filter(x => x.id !== id)); };
 const openRooms = () => allRooms().filter(x => !x.closing && Date.now() - x.at < DAY);
 // 서버에서 지운 것이 확인될 때까지 방 번호를 적어 둔다(closing). 못 지웠으면 다음에 앱을 열 때 다시 지운다.
 async function wipe(id) {
@@ -67,10 +73,18 @@ function drawHome() {
     openRooms().length ? el('h2', {}, '진행 중') : null, openRooms().map(r => button([el('small', {}, `${clock(r.at)} 요청`), r.title ?? '의료지도'], () => { setUrl(`#r=${r.id}`); start(); }, 'row')),
     button('소속과 번호 바꾸기', () => go(settings)));
 }
+// 의사 목록 화면. 구급대 휴대폰의 첫 화면에는 나오지 않는다.
+function drawDesk() {
+  leave = desk(root, { rooms: deskRooms, read: id => room(DB, id).read(), pending: id => box.list(id), tag, onGone: dropDesk, onOpen: id => { setUrl(`#r=${id}`); start(); } });
+}
+const toDesk = () => { setUrl('#list'); start(); };
+// 한 구급대와 이야기하는 동안에도 다른 구급대가 기다리는지 살핀다.
+const othersOf = id => tell => watchAll({ rooms: () => deskRooms().filter(x => x.id !== id), read: x => room(DB, x).read(), onGone: dropDesk, onChange: all => tell(all.filter(x => x.state && turn(x.state).kind === 'wait').length) });
+
 function settings() {
   const set = load('air-set', {}), err = el('p', { cls: 'err', role: 'alert' });
   const unit = el('input', { maxlength: 30, value: set.unit ?? '', placeholder: '예: ○○항공구급대' }), phone = el('input', { type: 'tel', inputmode: 'tel', maxlength: 20, value: set.phone ?? '', autocomplete: 'off' });
-  homePage('항공 의료지도', el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다. 의사는 이 화면이 필요 없습니다. 문자로 받은 링크를 눌러 주세요.'), err,
+  homePage('항공 의료지도', !set.unit && deskRooms().length ? button(`받은 의료지도 목록 ${deskRooms().length}곳`, toDesk, 'go') : null, el('h2', {}, '처음 한 번만 적어 주세요'), el('label', {}, '소속', unit), el('label', {}, '의료지도 공용폰 번호', phone), el('p', { cls: 'dim' }, '이 휴대폰에만 저장합니다. 의사는 이 화면이 필요 없습니다. 문자로 받은 링크를 눌러 주세요.'), err,
     button('저장', () => {
       if (!unit.value.trim()) { err.textContent = '소속을 적어 주세요.'; return; } if (!cleanPhone(phone.value)) { err.textContent = '전화번호를 확인해 주세요.'; return; }
       keep('air-set', { unit: unit.value.trim(), phone: cleanPhone(phone.value) }); go(drawHome);
@@ -113,11 +127,12 @@ export function openRoom(link, opening = false) {
   const half = freshDraft()?.out; if (half?.id === id) return deliver(half);      // 아직 다 못 올린 요청은 마저 보낸다
   const role = roleOf(id, myRooms(), isView(location.hash)), r = room(DB, id), wait = el('p', { cls: 'wait', role: 'status' }, '여는 중입니다.');
   crewRoom = role === 'crew'; let live = true, timer = null; leave = () => { live = false; clearTimeout(timer); }; show(root, wait);
-  const closed = left => { forget(id); if (role === 'crew') wipe(id); else box.clear(id); go(() => page(el('h1', {}, '종료된 의료지도입니다'), el('p', {}, '내용은 지워졌거나 볼 수 있는 시간이 지났습니다.'), left && el('p', { cls: 'note', role: 'alert' }, '아래 글은 대원에게 가지 않았습니다. 필요하면 전화하세요.'), left && el('p', { cls: 'big' }, left), role === 'crew' && button('처음으로', home, 'go'))); };
+  const closed = left => { forget(id); if (role === 'crew') wipe(id); else dropDesk(id); go(() => page(el('h1', {}, '종료된 의료지도입니다'), el('p', {}, '내용은 지워졌거나 볼 수 있는 시간이 지났습니다.'), left && el('p', { cls: 'note', role: 'alert' }, '아래 글은 대원에게 가지 않았습니다. 필요하면 전화하세요.'), left && el('p', { cls: 'big' }, left), role === 'crew' ? button('처음으로', home, 'go') : role === 'doctor' && button('목록으로', toDesk, 'go', { 'data-back': '' }))); };
   (async function first() {
     try {
       const s = await r.read(); if (!live) return; if (!s) return closed();
-      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
+      const doctor = role === 'doctor'; if (doctor) setDesk(a => a.some(x => x.id === id) ? a : [...a, { id, at: s.made, unit: s.unit }]);
+      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onList: doctor && toDesk, others: doctor && othersOf(id), onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
     } catch (e) { if (!live) return; if (e.status === 401) return closed(); if (wait.isConnected) { const phone = role === 'crew' ? phoneNow() : ''; page(el('p', { cls: 'note', role: 'alert' }, '인터넷이 끊겼습니다. 다시 잇는 중입니다.'), phone && el('a', { cls: 'btn go', href: `tel:${phone}` }, '전화하기')); } timer = setTimeout(first, 3000); }
   })();
 }
@@ -132,7 +147,7 @@ async function sweep() {
   }
 }
 
-const start = () => { const id = parseRoom(location.hash); here = location.href; go(() => (id ? openRoom(id) : drawHome())); };
+const start = () => { const id = parseRoom(location.hash); here = location.href; go(() => (id ? openRoom(id) : location.hash === '#list' ? drawDesk() : drawHome())); };
 // 실제로 보이는 높이에 맞춘다. 자판이 올라오거나 휴대폰을 눕혀도 아래 버튼이 가려지지 않게 한다. 손가락으로 키워 볼 때는 그대로 둔다.
 const view = window.visualViewport, html = document.documentElement;
 function fit() {
