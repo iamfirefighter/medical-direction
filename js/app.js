@@ -3,7 +3,7 @@ import { el, button, show, settle, guardTaps } from './dom.js';
 import { DB, TEST } from './config.js';
 import { newId, roomId, isRoom, roomLink, viewLink, isView, parseRoom, cleanPhone, roleOf, cleanCode } from './link.js';
 import { room, inbox } from './store.js';
-import { outbox } from './outbox.js';
+import { outbox, sendNew } from './outbox.js';
 import { compose } from './compose.js';
 import { talk } from './talk.js';
 import { desk, watchAll, turn, unheard } from './desk.js';
@@ -49,7 +49,20 @@ const box = outbox({ storage: memory, alive: async id => { try { return !!await 
 } });
 
 let leave = () => {};
-const go = f => { settle(); crewRoom = false; leave(); leave = () => {}; document.querySelectorAll('.sheet').forEach(x => x.remove()); f(); };
+// 첫 요청과 못 보낸 것은 어느 화면에 있든, 앱을 다시 열어도, 갈 때까지 3초마다 다시 보낸다.
+let half = null, going = false, tries = 0, onSend = () => {};
+const unsent = () => half ?? freshDraft()?.out ?? null;
+async function sendDraft() {
+  const out = unsent(); if (!out || going) return; going = true; half = out;
+  const still = () => unsent()?.id === out.id, end = e => { half = null; tries = 0; keep('air-draft', null); onSend(e); };
+  try {
+    const sent = await sendNew(out, { room: room(DB, out.id), post: inbox(DB).post, still, save: o => { keep('air-draft', { when: o.pressedAt, out: o }); setRooms(a => [{ id: o.id, at: o.pressedAt, unit: o.unit, listed: o.listed }, ...a.filter(x => x.id !== o.id)]); } });
+    if (sent) end({ sent: out.id }); else wipe(out.id);
+  } catch (e) { if (!still()) wipe(out.id); else if (e.status === 401) end({ dead: true }); else { tries++; onSend({ tries }); } }
+  finally { going = false; }
+}
+const push = () => { sendDraft(); if (box.list().length) box.flush(); };
+const go = f => { settle(); crewRoom = false; onSend = () => {}; leave(); leave = () => {}; document.querySelectorAll('.sheet').forEach(x => x.remove()); f(); };
 const page = (...kids) => show(root, el('div', { cls: 'page' }, kids));
 const homePage = (title, ...kids) => show(root, el('div', { cls: 'page home' }, el('div', { cls: 'top' }, el('h1', {}, title), tag()), el('div', { cls: 'panel' }, kids)));
 const tag = () => TEST && el('span', { cls: 'tag' }, '시험용');
@@ -82,13 +95,14 @@ function choose() {
 }
 const again = () => button('처음 화면으로', () => go(choose));
 function drawHome() {
-  const set = load('air-set', {}), draft = freshDraft();
+  const set = load('air-set', {}), draft = unsent() ? { out: unsent() } : freshDraft();
   const who = load('air-who', null);
   if (who === 'doctor' && deskMe()) { setUrl('#list'); return drawDesk(); }
   if (who !== 'crew') return choose();
   if (!set.unit || !cleanPhone(set.phone)) return settings();
+  onSend = e => { if (!e.tries) go(drawHome); };
   homePage('항공 의료지도', el('h2', {}, set.unit),
-    draft && button(draft.out ? '보내던 요청 이어서 보내기' : '쓰던 것 이어서 쓰기', () => go(write), 'go'), button('새 의료지도', () => { if (draft?.out) wipe(draft.out.id); keep('air-draft', null); go(write); }, draft ? '' : 'go'),
+    draft?.out && el('p', { cls: 'note' }, '아직 안 간 요청이 있습니다. 앱을 켜 두면 갈 때까지 계속 보냅니다.'), draft && button(draft.out ? '보내던 요청 보기' : '쓰던 것 이어서 쓰기', () => go(write), 'go'), button(draft?.out ? '안 간 요청 버리고 새로 만들기' : '새 의료지도', () => { half = null; if (draft?.out) wipe(draft.out.id); keep('air-draft', null); go(write); }, draft ? '' : 'go'),
     openRooms().length ? el('h2', {}, '진행 중') : null, openRooms().map(r => button([el('small', {}, `${clock(r.at)} 요청`), r.title ?? '의료지도'], () => { setUrl(`#r=${r.id}`); start(); }, 'row')),
     button('소속과 번호 바꾸기', () => go(settings)), again());
 }
@@ -128,38 +142,34 @@ function settings() {
 // 쓰던 것: 앱이 닫혀도 24시간 동안 이어 쓴다. 보내기 시작했으면(out) 같은 번호로 이어 보내 두 번 만들지 않는다.
 function freshDraft() { const d = load('air-draft', null); if (!d) return null; if (!(Date.now() - d.when < DAY)) { keep('air-draft', null); return null; } return d; }
 function write() {
+  const out = unsent(); if (out) return deliver(out);
   const d = freshDraft(), unit = load('air-set', {}).unit;
-  if (d?.out) return deliver(d.out);
   compose(root, { unit, draft: d?.data, save: data => keep('air-draft', { when: Date.now(), data }), onCancel: () => go(drawHome), onDone(patient, request) {
     const out = { id: roomId(), pid: newId(), qid: newId(), pressedAt: Date.now(), unit, patient, request: { by: 'crew', kind: 'request', ...request } };
-    keep('air-draft', { when: Date.now(), out }); go(() => deliver(out));
+    half = out; tries = 0; keep('air-draft', { when: Date.now(), out }); go(() => deliver(out));
   } });
 }
+// 첫 요청을 보내는 동안의 화면. 보내는 일은 sendDraft가 하고 여기서는 소식만 보여 준다.
 function deliver(out) {
-  let live = true, timer = null; const r = room(DB, out.id), phone = phoneNow();
-  leave = () => { live = false; clearTimeout(timer); };
-  const say = el('p', { cls: 'big', role: 'status' }, '보내는 중입니다.'), more = el('div', { cls: 'stack', hidden: true }, el('p', { cls: 'note' }, '아직 안 보냄. 다시 보내는 중입니다. 급하면 전화하세요.'), el('a', { cls: 'btn go', href: `tel:${phone}` }, '전화하기'), button('처음으로', () => go(drawHome)));
+  const phone = phoneNow(); let over = false, lock = null;
+  const say = el('p', { cls: 'big', role: 'status' }), note = el('p', { cls: 'note' }, '신호가 잡힐 때까지 계속 다시 보냅니다. 이 화면을 켜 두세요. 급하면 전화하세요.'), more = el('div', { cls: 'stack' }, note, el('a', { cls: 'btn go', href: `tel:${phone}` }, '전화하기'), button('처음으로', () => go(drawHome)));
   page(el('h1', {}, '의료지도 요청'), say, more);
-  const late = () => Math.max(0, Math.round((Date.now() - out.pressedAt) / 1000));
-  (async function again() {
-    try {
-      await r.open(out.unit);
-      setRooms(a => a.some(x => x.id === out.id) ? a : [{ id: out.id, at: out.pressedAt, unit: out.unit }, ...a]);
-      await r.putPatient(out.pid, { ...out.patient, late: late() }); await r.putItem(out.qid, { ...out.request, late: late() });
-      let listed = true; try { await inbox(DB).post(out.id); } catch (e) { if (e.status !== 401) throw e; listed = false; } setRooms(a => a.map(x => (x.id === out.id ? { ...x, listed } : x)));
-      keep('air-draft', null); if (!live) return;
-      setUrl(`#r=${out.id}`); go(() => openRoom(out.id, true));
-    } catch (e) {
-      if (!live) return;
-      if (e.status === 401) { keep('air-draft', null); say.textContent = '이 요청은 이미 끝났거나 보낼 수 없습니다. 새로 만들어 주세요.'; more.hidden = false; more.firstChild.hidden = true; return; }
-      say.textContent = '아직 안 보냄'; more.hidden = false; timer = setTimeout(again, 3000);
-    }
-  })();
+  const draw = () => { say.textContent = tries ? `아직 안 갔습니다. ${tries + 1}번째 보내는 중입니다.` : '보내는 중입니다.'; more.hidden = !tries; }; draw();
+  // 화면이 꺼지면 휴대폰이 보내기를 멈춘다. 갈 때까지 켜 둔다.
+  const awake = async () => { if (document.hidden || over) return; try { lock = await navigator.wakeLock.request('screen'); if (over) lock.release(); } catch { /* 막힌 휴대폰은 안내 글로 */ } };
+  document.addEventListener('visibilitychange', awake); awake();
+  leave = () => { over = true; lock?.release?.(); document.removeEventListener('visibilitychange', awake); };
+  onSend = e => {
+    if (e.sent) { setUrl(`#r=${out.id}`); go(() => openRoom(out.id, true)); }
+    else if (e.dead) { say.textContent = '이 요청은 이미 끝났거나 보낼 수 없습니다. 새로 만들어 주세요.'; more.hidden = false; note.hidden = true; }
+    else draw();
+  };
+  sendDraft();
 }
 
 export function openRoom(link, opening = false) {
   const id = myRooms().find(x => isView(location.hash) && x.startsWith(link)) ?? link;      // 내 방의 보기 링크를 눌러도 대원으로 연다
-  const half = freshDraft()?.out; if (half?.id === id) return deliver(half);      // 아직 다 못 올린 요청은 마저 보낸다
+  const out = unsent(); if (out?.id === id) return deliver(out);      // 아직 다 못 올린 요청은 마저 보낸다
   const role = roleOf(id, myRooms(), isView(location.hash)), r = room(DB, id), wait = el('p', { cls: 'wait', role: 'status' }, '여는 중입니다.');
   crewRoom = role === 'crew'; let live = true, timer = null; leave = () => { live = false; clearTimeout(timer); }; show(root, wait);
   const closed = left => { forget(id); if (role === 'crew') wipe(id); else dropDesk(id); go(() => page(el('h1', {}, '종료된 의료지도입니다'), el('p', {}, '내용은 지워졌거나 볼 수 있는 시간이 지났습니다.'), left && el('p', { cls: 'note', role: 'alert' }, '아래 글은 대원에게 가지 않았습니다. 필요하면 전화하세요.'), left && el('p', { cls: 'big' }, left), role === 'crew' ? button('처음으로', home, 'go') : role === 'doctor' && button('목록으로', toDesk, 'go', { 'data-back': '' }))); };
@@ -167,7 +177,7 @@ export function openRoom(link, opening = false) {
     try {
       const s = await r.read(); if (!live) return; if (!s) return closed();
       const doctor = role === 'doctor'; if (doctor) setDesk(a => a.some(x => x.id === id) ? a : [...a, { id, at: s.made, unit: s.unit }]);
-      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onList: doctor && toDesk, others: doctor && othersOf(id), ding: doctor && bell.ding, listed: allRooms().find(x => x.id === id)?.listed, onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
+      leave = talk(root, { role, room: r, box, unit: s.unit, phone: role === 'crew' ? phoneNow() : '', link: roomLink(location.href, id), share: viewLink(location.href, id), opening: opening && role === 'crew', subscribe, onClosed: closed, onList: doctor && toDesk, others: doctor && othersOf(id), ding: doctor && bell.ding, awake: doctor ? bell.ready : undefined, listed: allRooms().find(x => x.id === id)?.listed, onEnd: () => { forget(id); setRooms(a => a.filter(x => x.id !== id)); box.clear(id); home(); } });
     } catch (e) { if (!live) return; if (e.status === 401) return closed(); if (wait.isConnected) { const phone = role === 'crew' ? phoneNow() : ''; page(el('p', { cls: 'note', role: 'alert' }, '인터넷이 끊겼습니다. 다시 잇는 중입니다.'), phone && el('a', { cls: 'btn go', href: `tel:${phone}` }, '전화하기')); } timer = setTimeout(first, 3000); }
   })();
 }
@@ -192,6 +202,7 @@ function fit() {
   if (typing && root.classList.contains('talk')) scrollTo(0, 0);
 }
 (view ?? window).addEventListener('resize', fit); addEventListener('resize', fit); fit();
-guardTaps(); addEventListener('hashchange', () => { if (mute) { mute = false; return; } guarded = false; setUrl(location.href); start(); }); setUrl(location.href); sweep(); box.flush(); start();
+guardTaps(); addEventListener('hashchange', () => { if (mute) { mute = false; return; } guarded = false; setUrl(location.href); start(); }); setUrl(location.href); sweep(); start(); push();
+setInterval(push, 3000); addEventListener('online', () => { push(); sweep(); }); document.addEventListener('visibilitychange', () => { if (!document.hidden) push(); });
 // 홈 화면 앱: 신호가 약해도 바로 열리게 앱 파일을 휴대폰에 둔다. 이 컴퓨터와 와이파이 시험(http)에서는 고친 것이 바로 보이게 켜지 않는다.
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search === '?sw')) navigator.serviceWorker.register('sw.js').catch(() => {});

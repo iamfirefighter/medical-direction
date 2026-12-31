@@ -3,6 +3,15 @@
 // 한 건에 한 칸씩 저장한다. 같은 휴대폰에서 창이 두 개여도 서로의 것을 덮어쓰지 않는다.
 const KEY = 'air-out:';
 const shut = e => e.status === 401 || e.status === 403;
+// 첫 요청 보내기: 방 열기 → 환자 상태 → 요청 → 의사 목록. 끝낸 데까지(done)를 적어 두어, 신호가 잠깐씩만 잡혀도 이어서 나아간다.
+// still: 아직 보낼 요청인가. 그 사이 대원이 새로 만들었으면 멈추고 false를 준다.
+export async function sendNew(out, { room, post, save, still = () => true, now = Date.now }) {
+  const late = () => Math.max(0, Math.round((now() - out.pressedAt) / 1000));
+  const steps = [() => room.open(out.unit), () => room.putPatient(out.pid, { ...out.patient, late: late() }), () => room.putItem(out.qid, { ...out.request, late: late() }),
+    async () => { try { await post(out.id); out.listed = true; } catch (e) { if (!shut(e)) throw e; out.listed = false; } }];
+  while ((out.done ?? 0) < steps.length) { await steps[out.done ?? 0](); if (!still()) return false; out.done = (out.done ?? 0) + 1; save(out); }
+  return true;
+}
 export function outbox({ storage, send, alive = async () => true, now = Date.now, onChange = () => {} }) {
   const jobs = [], lanes = new Map(); let count = 0;
   const attempt = f => { try { return f(); } catch { return undefined; } };          // 저장이 막혔거나 가득 차면 메모리로만 이어 간다

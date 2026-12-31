@@ -12,6 +12,7 @@ export function turn(state) {
   const last = Math.max(0, ...items(state).filter(i => i.by === 'doctor').map(i => i.ts));
   const asks = [...patients(state), ...items(state).filter(i => i.by === 'crew' && ['request', 'say', 'photo'].includes(i.kind))].map(i => i.ts).filter(t => t > last);
   if (asks.length) return { kind: 'wait', since: Math.min(...asks) };
+  if (items(state).some(i => i.by === 'doctor' && i.pending)) return { kind: 'going', since: last };
   return { kind: waiting(state).length ? 'sent' : 'ok', since: last };
 }
 // 기다리는 곳이 위(오래 기다린 순), 그다음은 최근에 답한 순, 아직 못 읽은 것은 맨 아래.
@@ -47,7 +48,7 @@ export function watchAll({ rooms, read, onChange, onGone, pull = async () => {},
   return () => { done = true; c.clear(timer); page.removeEventListener('visibilitychange', back); };
 }
 
-const STATE = { wait: '답 기다림', sent: '답 보냄 · 대원 확인 전', ok: '대원이 확인함' };
+const STATE = { wait: '답 기다림', going: '답 보내는 중 · 아직 안 감', sent: '답 보냄 · 대원 확인 전', ok: '대원이 확인함' };
 // me: 의사 번호를 넣은 기기인가 · pull: 새 요청 받아 오기 · bell: 소리
 export function desk(root, { rooms, read, pull, pending, tag, me, bell, onOpen, onGone, onRegister, onForget, onHome }) {
   const list = el('div', { cls: 'stack' }), off = el('div', { cls: 'off', role: 'alert', hidden: true }), head = el('p', { cls: 'state', role: 'status' }), title = document.title;

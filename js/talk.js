@@ -2,7 +2,7 @@
 import { el, button, show, pad, settle } from './dom.js';
 import { ASKS } from './choices.js';
 import { plain, vitalParts } from './sentence.js';
-import { timeline, doctorSeen, needNudge, latestPatient, vitalTimes, acked, withPending, waiting, unseenByDoctor, doable, laterReplies, answered, crewNews, when } from './thread.js';
+import { timeline, doctorSeen, needNudge, latestPatient, vitalTimes, acked, withPending, waiting, unseenByDoctor, attention, doable, laterReplies, answered, crewNews, when } from './thread.js';
 import { recordText, entryText, whoOf, clock, bodyOf } from './record.js';
 import { compose } from './compose.js';
 import { shrink } from './photo.js';
@@ -12,8 +12,8 @@ import { TEST } from './config.js';
 const tag = () => TEST && el('span', { cls: 'tag' }, '시험용');
 const store = { get: k => { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* 이번 화면에서만 기억 */ } } };
 
-// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · onList: 의사 목록으로 · others: 답을 기다리는 다른 구급대 수 듣기 · ding: 의사에게 소리로 알리기 · listed: 의사 목록에 올렸나(true/false, 연결 안 했으면 없음) · opening: 방금 요청해 문자 창을 열 차례
-export function talk(root, { role, room, box, unit, phone, link, share, opening, subscribe, onClosed, onEnd, onList, others, ding, listed }) {
+// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · onList: 의사 목록으로 · others: 답을 기다리는 다른 구급대 수 듣기 · ding: 의사에게 소리로 알리기 · awake: 소리를 켰나 · listed: 의사 목록에 올렸나(true/false, 연결 안 했으면 없음) · opening: 방금 요청해 문자 창을 열 차례
+export function talk(root, { role, room, box, unit, phone, link, share, opening, subscribe, onClosed, onEnd, onList, others, ding, awake, listed }) {
   const crew = role === 'crew', viewer = role === 'viewer';      // viewer: 문자로 공유받아 보기만 하는 사람
   let state = null, lastOk = 0, down = false, unseenSince = null, name = store.get(`air-name-${room.id}`), copied = '', over = false, refresh = null, asking = false, seenAt = 0, alertFor = '', alertBox = null, more = 0;
   const photos = new Map(), nodes = new Map();
@@ -149,8 +149,8 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
   }
   function draw() {
     if (!state || over) return;
-    const p = pending(), v = withPending(state, p), pt = latestPatient(v), seen = doctorSeen(state);
-    show(head, el('div', { cls: 'head top' }, onList && button([el('span', {}, '목록'), more ? el('small', {}, `${more}곳 대기`) : null], onList, `list ${more ? 'go' : ''}`, { 'data-back': '' }), el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${seen ? 'seen' : ''}` }, crew ? (seen ? '의사가 열어 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(state.made)}${viewer ? ' · 보기만 됩니다' : ''}`)),
+    const p = pending(), v = withPending(state, p), pt = latestPatient(v), seen = doctorSeen(state), fully = seen && !unseenByDoctor(state);
+    show(head, el('div', { cls: 'head top' }, onList && button([el('span', {}, '목록'), more ? el('small', {}, `${more}곳 대기`) : null], onList, `list ${more ? 'go' : ''}`, { 'data-back': '' }), el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${fully ? 'seen' : ''}` }, crew ? (fully ? '의사가 봄' : seen ? '새로 보낸 것은 의사가 아직 안 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(state.made)}${viewer ? ' · 보기만 됩니다' : ''}`)),
       crew ? button('종료', endForm) : !viewer && button(name ? `의사 ${name}` : '이름 적기', () => needName())));
     const t = vitalTimes(v), groups = new Map();
     for (const [l, x, ids] of vitalParts(pt?.vitals)) { const at = Math.max(...ids.map(i => t[i] ?? 0)), k = at ? clock(at) : ''; groups.set(k, [...(groups.get(k) ?? []), `${l} ${x}`]); }
@@ -161,18 +161,18 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     if (crew) show(bar, el('div', { cls: 'grid' }, button('상태 바꾸기', editForm), button('요청하기', askForm, 'go'), button('환자 정보 보내기', shareForm, 'share')));
     else if (viewer) bar.hidden = true;
     else if (!text.isConnected) show(bar, el('div', { cls: 'say' }, text, out));
-    const offText = `인터넷이 끊겼습니다. 다시 잇는 중입니다.${lastOk ? ` 마지막 연결 ${clock(lastOk)}` : ''}${p.length ? ` · 못 보낸 것 ${p.length}건` : ''}`; offBar.hidden = !down;
+    const offText = `인터넷이 끊겼습니다. 다시 잇는 중입니다.${lastOk ? ` 마지막 연결 ${clock(lastOk)}` : ''}${p.length ? ` · 못 보낸 것 ${p.length}건은 갈 때까지 계속 보냅니다` : ''}`; offBar.hidden = !down;
     if (offBar.firstChild?.textContent !== offText) show(offBar, el('p', {}, offText), call());
     help.hidden = crew || viewer || Object.values(v.log).some(i => i.by === 'doctor');      // 의사가 처음 답할 때까지만
     drawNudge(); down1(); refresh?.(); drawAlert();
   }
   // 의사 화면: 대원이 새로 보낸 것을 답 칸 바로 위에 띄운다. 누르거나 답을 보내면 사라진다.
-  const known = new Set(), fresh = new Set(), pageTitle = document.title; let started = false;
+  const eye = attention(!crew && !viewer), known = new Set(), fresh = new Set(), pageTitle = document.title; let started = false;
   function takeNews() {
     if (crew || viewer) return;
     const at = state.seen?.doctor?.ts, more = [];
     for (const e of crewNews(state)) { const k = `${e.type}${e.id}`; if (known.has(k)) continue; known.add(k); if (started || at && e.ts > at) { fresh.add(k); more.push(e); } }
-    started = true; if (!more.length) return;
+    if (started && more.length) eye.news(); started = true; if (!more.length) return;
     const last = more.at(-1), t = entryText(state, last) ?? ['환자 상태', ''];
     document.title = `(${fresh.size}) 새 소식`; news.hidden = false; if (ding) ding(); navigator.vibrate?.([300, 150, 300]);
     show(news, button([el('b', {}, `대원이 새로 보냄 ${fresh.size}건`), el('span', {}, last.kind === 'photo' ? '사진' : t.filter(Boolean).join(': '))], () => { clearNews(); draw(); }, 'news'));
@@ -189,11 +189,14 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
 
   // ── 새 소식
   async function look() {
-    if (viewer || asking || over || !state) return;
+    if (viewer || asking || over || !state || !eye.here()) return;
     const newest = Math.max(0, ...timeline(state).map(e => e.ts ?? 0)), mine = state.seen?.[role]?.ts ?? 0;
     if (mine && newest <= Math.max(mine, seenAt) || document.hidden) return;
     asking = true; try { seenAt = (await room.seen(role))?.ts ?? newest; } catch { /* 다음 소식 때 다시 */ } finally { asking = false; }
   }
+  // 의사가 화면을 만지면 놓친 것이 없는지 한 번 더 묻고 나서 본 것으로 적는다. 그 전에는 이 화면도 다른 기기도 계속 울린다.
+  const touch = () => { if (eye.touch()) watch.now().then(look); }, TOUCH = ['pointerdown', 'keydown', 'wheel'];
+  if (!crew && !viewer) for (const t of TOUCH) document.addEventListener(t, touch, { passive: true, capture: true });
   const watch = room.watch({
     onChange(s) {
       if (!s) return closed();
@@ -203,7 +206,7 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
       takeNews(); draw(); look();
     },
     onDown(shut) { if (shut) closed(); else { down = true; draw(); } },
-  });
+  }, { awake });
   const unsub = subscribe(e => {
     if (e.closed === room.id) return closed();
     if (e.refused?.room === room.id) { notice('보내지 못한 것이 있습니다', '서버가 받지 않았습니다. 상대방에게 전해지지 않았으니 다시 보내거나 전화하세요.', e.refused.type === 'final' ? bodyOf(state?.log?.[e.refused.target]) : e.refused.type === 'item' ? bodyOf(e.refused.body) : ''); draw(); return; }
@@ -216,13 +219,13 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     } else if (e.failed === room.id && e.lane !== 'photo') { down = true; draw(); }
   });
   const deaf = !others ? () => {} : others(n => { if (n > more) navigator.vibrate?.([300, 150, 300]); if (n !== more) { more = n; draw(); } });
-  const beat = setInterval(() => { drawNudge(); drawWake(); if (pending().length) box.flush(); }, 5000);
+  const beat = setInterval(() => { drawNudge(); drawWake(); if (ding && !eye.here() && unseenByDoctor(state)) ding(); }, 5000);
   let lock = null, warned = 0;      // 1: 알려야 함, 2: 알렸음. 다른 안내가 떠 있으면 기다렸다가 하나씩 보여 준다.
   function drawWake() { if (warned !== 1 || !state || !help.hidden || !nudge.hidden) return; warned = 2; wake.hidden = false; setTimeout(() => { wake.hidden = true; }, 10000); }
   const keepAwake = async () => { if (document.hidden || over) return; try { lock = await navigator.wakeLock.request('screen'); wake.hidden = true; if (over) lock.release(); } catch { warned ||= 1; drawWake(); } };
   const online = () => { box.flush(); watch.now(); };
   document.addEventListener('visibilitychange', keepAwake); addEventListener('online', online); keepAwake();
-  function stop() { over = true; document.title = pageTitle; watch(); unsub(); deaf(); clearInterval(beat); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
+  function stop() { over = true; document.title = pageTitle; watch(); unsub(); deaf(); clearInterval(beat); for (const t of TOUCH) document.removeEventListener(t, touch, { capture: true }); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
   function closed() { if (over) return; const left = text?.value.trim(); stop(); onClosed(left); }
   if (opening) { const a = sms('문자', ''); a.hidden = true; root.append(a); a.click(); a.remove(); }
   return stop;

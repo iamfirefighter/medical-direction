@@ -35,12 +35,13 @@ export function room(db, id, get = (...a) => fetch(...a)) {
       try { await ask(`proof/${pub}`, { method: 'DELETE' }); } catch { /* 환자 내용이 없는 빈 증표라 남아도 된다 */ }
     },
     // 잠깐씩 물어본다. onChange(방 또는 끝났으면 null), onDown(닫힌 방이면 true, 끊김이면 false).
-    watch({ onChange, onDown }, { page = document, clock = { set: (f, ms) => setTimeout(f, ms), clear: t => clearTimeout(t), now: () => Date.now() } } = {}) {
+    watch({ onChange, onDown }, { page = document, clock = { set: (f, ms) => setTimeout(f, ms), clear: t => clearTimeout(t), now: () => Date.now() }, awake = () => false } = {}) {
+      const off = () => page.hidden && !awake();      // 소리를 켠 의사 화면은 다른 창을 보는 동안에도 묻는다
       let last, timer = null, busy = null, done = false, moved = clock.now();
-      const later = ms => { clock.clear(timer); timer = done || page.hidden ? null : clock.set(look, ms); };
+      const later = ms => { clock.clear(timer); timer = done || off() ? null : clock.set(look, ms); };
       const look = () => busy ??= once_().finally(() => { busy = null; });
       async function once_() {
-        if (done || page.hidden) return;
+        if (done || off()) return;
         clock.clear(timer); timer = null;
         try {
           const state = await ask(here), text = JSON.stringify(state);
@@ -54,7 +55,7 @@ export function room(db, id, get = (...a) => fetch(...a)) {
         }
         later(clock.now() - moved > QUIET_MS ? LATER_MS : SOON_MS);
       }
-      const back = () => { if (page.hidden) later(0); else look(); };
+      const back = () => { if (off()) later(0); else look(); };
       function stop() { done = true; clock.clear(timer); timer = null; page.removeEventListener('visibilitychange', back); }
       page.addEventListener('visibilitychange', back);
       look();

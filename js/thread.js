@@ -38,6 +38,8 @@ export const laterReplies = (state, id) => { const all = rows(state?.log, 'item'
 export const answered = (state, id) => Object.values(state?.log ?? {}).some(i => i.by === 'crew' && i.kind === 'say' && i.re === id);
 export const crewNews = state => timeline(state).filter(e => e.type !== 'item' || e.by === 'crew' && e.kind !== 'ack');
 export const doctorSeen = state => !!state?.seen?.doctor;
+// 의사가 화면 앞에 있나. 대화를 띄워 둔 채 자리를 비울 수 있으므로, 새 소식이 온 뒤에 화면을 만져야 본 것으로 친다.
+export function attention(doctor) { let here = true; return { news() { if (doctor) here = false; }, touch() { const back = !here; here = true; return back; }, here: () => here }; }
 export const needNudge = ({ unseenSince, now }) => unseenSince !== null && now - unseenSince >= 60000;
 
 // 아직 못 올린 것을 누른 시각에 '보내는 중'으로 넣은 모양.
