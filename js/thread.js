@@ -1,11 +1,25 @@
 // 방 내용에서 화면에 보일 것을 계산한다. 시각은 서버가 적은 때(ts)에서 늦게 올라간 만큼(late, 초)을 뺀 '누른 시각'이다.
-export const when = e => e.ts - (e.late ?? 0) * 1000;
+export const when = e => Math.round(e.ts - (e.late ?? 0) * 1000);
 const rows = (o, type) => Object.entries(o ?? {}).map(([id, v]) => ({ ...v, id, type }));
-const order = (a, b) => when(a) - when(b) || (a.id < b.id ? -1 : 1);
+const order = (a, b) => when(a) - when(b) || !!a.pending - !!b.pending || a.ts - b.ts || (a.id < b.id ? -1 : 1);
+// 가는 데 걸린 시간은 late에 없어서 느린 신호에서는 누른 시각이 몇 초씩 늦게 나온다. 대원 것은 누른 순서대로 하나씩 닿으므로,
+// 나중에 닿은 것보다 늦게 누른 것으로 나오면 그 시각까지 당긴다. 사진은 따로 가고, 6초 넘게 다르면 다른 휴대폰 것일 수 있으므로 그대로 둔다.
+const LANE_MS = 6000;
+function lined(state) {
+  const all = [...rows(state?.patient, 'patient'), ...rows(state?.log, 'item'), ...rows(state?.final, 'final')];
+  const mine = all.filter(e => (e.type === 'patient' || e.by === 'crew') && !['photo', 'gave'].includes(e.kind)).sort((a, b) => !!a.pending - !!b.pending || a.ts - b.ts);
+  let next = Infinity;
+  for (const e of mine.reverse()) { const at = when(e); if (at > next && at - next <= LANE_MS) e.late = (e.ts - next) / 1000; else next = at; }
+  return all;
+}
 
-export const patients = state => rows(state?.patient, 'patient').sort(order);
+export const patients = state => lined(state).filter(e => e.type === 'patient').sort(order);
+// 1분 넘게 늦게 올라온 것. 의사가 옛 상태를 지금 것으로 보지 않게 적는다.
+export const delay = e => (e?.late >= 60 ? `${Math.floor(e.late / 60)}분 늦게 도착` : '');
+// 대원이 요청을 누른 때. 방이 만들어진 때(made)는 서버에 닿은 때라 끊겼으면 늦다.
+export const asked = state => { const p = patients(state)[0]; return p ? { at: when(p), delay: delay(p) } : { at: state?.made, delay: '' }; };
 export const latestPatient = state => patients(state).at(-1) ?? null;
-export const timeline = state => [...rows(state?.patient, 'patient'), ...rows(state?.log, 'item'), ...rows(state?.final, 'final')].sort(order);
+export const timeline = state => lined(state).sort(order);
 
 // 값마다 언제 잰 것인지. 상태를 고칠 때 새로 재지 않은 값은 예전 시각이 남는다.
 export function vitalTimes(state) {
@@ -40,7 +54,10 @@ export const crewNews = state => timeline(state).filter(e => e.type !== 'item' |
 export const doctorSeen = state => !!state?.seen?.doctor;
 // 의사가 화면 앞에 있나. 대화를 띄워 둔 채 자리를 비울 수 있으므로, 새 소식이 온 뒤에 화면을 만져야 본 것으로 친다.
 export function attention(doctor) { let here = true; return { news() { if (doctor) here = false; }, touch() { const back = !here; here = true; return back; }, here: () => here }; }
-export const needNudge = ({ unseenSince, now }) => unseenSince !== null && now - unseenSince >= 60000;
+// 대원이 끊겨 있으면(down) 의사가 봤는지 알 수 없으므로 새로 띄우지 않고, 끊김이 이어지면(offline) 떠 있던 것도 내린다. shown: 이미 떠 있나.
+export const needNudge = ({ unseenSince, now, down = false, offline = false, shown = false }) => unseenSince !== null && now - unseenSince >= 60000 && !offline && (!down || shown);
+// 의사 답이 서버에 있는데 대원이 확인하지 않은 지 얼마나 됐나. 1분부터 적는다.
+export const silent = (since, now) => { const m = Math.floor((now - since) / 60000); return m >= 1 ? ` ${m}분째 · 통신이 끊겼을 수 있음` : ''; };
 
 // 아직 못 올린 것을 누른 시각에 '보내는 중'으로 넣은 모양.
 export function withPending(state, pending) {
@@ -63,6 +80,8 @@ export function waiting(state, pending = []) {
   const cut = rows(state?.final, 'final').filter(f => f.kind === 'cancel').map(f => gave.has(f.id) ? { ...f, type: 'gave', re: `gave:${f.id}` } : { ...f, re: `cancel:${f.id}` });
   return [...items, ...cut].filter(x => !done.has(x.re)).sort(order);
 }
+// 대원이 확인하지 않은 의사 답이 있는 방. 오래 기다린 답이 앞에 온다.
+export const replied = (rooms, pending) => rooms.map(r => ({ ...r, wait: waiting(r.state, pending(r.id)) })).filter(r => r.wait.length).sort((a, b) => when(a.wait[0]) - when(b.wait[0])).map(({ wait, ...r }) => ({ ...r, w: wait[0], count: wait.length }));
 export function unseenByDoctor(state) {
   const at = state?.seen?.doctor?.ts ?? 0;
   return [...rows(state?.patient), ...rows(state?.log).filter(i => i.by === 'crew' && i.kind !== 'ack')].some(e => e.ts > at);

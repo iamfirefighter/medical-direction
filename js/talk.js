@@ -2,8 +2,10 @@
 import { el, button, show, pad, settle } from './dom.js';
 import { ASKS } from './choices.js';
 import { plain, vitalParts } from './sentence.js';
-import { timeline, doctorSeen, needNudge, latestPatient, vitalTimes, acked, withPending, waiting, unseenByDoctor, attention, doable, laterReplies, answered, crewNews, when } from './thread.js';
+import { timeline, doctorSeen, needNudge, latestPatient, vitalTimes, acked, withPending, waiting, unseenByDoctor, attention, doable, laterReplies, answered, crewNews, when, asked, delay, silent } from './thread.js';
 import { recordText, entryText, whoOf, clock, bodyOf } from './record.js';
+import { answerBox } from './answer.js';
+import { lasting } from './store.js';
 import { compose } from './compose.js';
 import { shrink } from './photo.js';
 import { newId, smsText, smsHref, mobile, shareText } from './link.js';
@@ -12,12 +14,12 @@ import { TEST } from './config.js';
 const tag = () => TEST && el('span', { cls: 'tag' }, '시험용');
 const store = { get: k => { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* 이번 화면에서만 기억 */ } } };
 
-// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · onList: 의사 목록으로 · others: 답을 기다리는 다른 구급대 수 듣기 · ding: 의사에게 소리로 알리기 · awake: 소리를 켰나 · listed: 의사 목록에 올렸나(true/false, 연결 안 했으면 없음) · opening: 방금 요청해 문자 창을 열 차례
+// box: 못 보낸 것 보관함 · subscribe: 보관함 소식 듣기 · onClosed: 끝난 방 · onEnd: 내가 끝냄 · onList: 의사 목록으로 · others: 답을 기다리는 다른 구급대 수 듣기 · ding: 소리로 알리기 · awake: 소리를 켰나 · listed: 의사 목록에 올렸나(true/false, 연결 안 했으면 없음) · opening: 방금 요청해 문자 창을 열 차례
 export function talk(root, { role, room, box, unit, phone, link, share, opening, subscribe, onClosed, onEnd, onList, others, ding, awake, listed }) {
   const crew = role === 'crew', viewer = role === 'viewer';      // viewer: 문자로 공유받아 보기만 하는 사람
-  let state = null, lastOk = 0, down = false, unseenSince = null, name = store.get(`air-name-${room.id}`), copied = '', over = false, refresh = null, asking = false, seenAt = 0, alertFor = '', alertBox = null, more = 0;
+  let state = null, lastOk = 0, down = false, unseenSince = null, name = store.get(`air-name-${room.id}`), copied = '', cut = lasting(10000), over = false, refresh = null, asking = false, seenAt = 0, alertFor = '', alertBox = null, more = 0, offline = false, minute = '';
   const photos = new Map(), nodes = new Map();
-  const pending = () => box.list(room.id);
+  const pending = () => box.list(room.id), buzz = () => navigator.vibrate?.([300, 150, 300]);
   // 새 글이 오면 맨 아래로. 사용자가 위로 올려 보는 동안에는 그 자리에 둔다.
   let stick = true; const down1 = () => { if (stick) list.scrollTop = list.scrollHeight; };
 
@@ -103,23 +105,17 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     sheet(first);
   }
 
-  // 의사 글에 글자를 치지 않고 답한다. 확인 전이면 확인도 함께 보낸다.
-  const answers = (id, ack) => el('div', { cls: 'three' }, ['예', '아니요', '모름'].map(t => once(t, () => { if (ack) { alertFor = ''; send({ by: 'crew', kind: 'ack', re: id }); } send({ by: 'crew', kind: 'say', text: t, re: id }); }, '')));
+  // 확인한 의사 글에 글자를 치지 않고 답한다.
+  const answers = id => el('div', { cls: 'three' }, ['예', '아니요', '모름'].map(t => once(t, () => { send({ by: 'crew', kind: 'say', text: t, re: id }); }, '')));
 
   // ── 새 답을 화면 전체로. 확인을 눌러야 닫힌다.
   function drawAlert() {
     const w = crew ? waiting(state, pending())[0] : null;
     if (!w) { if (alertBox) settle(); alertBox?.remove(); alertBox = null; alertFor = ''; return; }
     if (alertFor === w.re) return;
-    alertBox?.remove(); alertFor = w.re; settle(800);
-    let ok, asks, read, all = false; const title = '의사 답', after = laterReplies(state, w.id).length > 0 && el('p', { cls: 'note' }, '바로 뒤에 새 글이 더 있습니다. 이어서 확인하세요.');
-    alertBox = el('div', { cls: 'sheet alert', role: 'alertdialog', 'aria-modal': 'true', 'aria-label': title }, el('div', { cls: 'page' }, el('div', { cls: 'top' }, el('h1', {}, title), tag()),
-      read = el('div', { cls: 'read stack' }, el('p', { cls: `big ${bodyOf(w).length > 60 ? 'long' : ''}` }, bodyOf(w)), el('p', { cls: 'dim' }, `${whoOf(w)} · ${clock(when(w))}`), after),
-      el('div', { cls: 'foot' }, asks = w.kind === 'reply' ? answers(w.id, true) : el('div'), ok = button('확인했음', () => { if (!all) { read.scrollTop += Math.max(60, read.clientHeight - 60); look(); return; } if (ok.disabled) return; ok.disabled = true; alertFor = ''; send({ by: 'crew', kind: 'ack', re: w.re }); }))));
-    // 긴 글은 끝까지 내려 봐야 답하거나 확인할 수 있다.
-    const look = () => { if (!all && read.scrollTop + read.clientHeight >= read.scrollHeight - 4) { if (ok.textContent !== '확인했음') settle(); all = true; } ok.textContent = all ? '확인했음' : '아래 글 더 보기 ↓'; for (const b of asks.children) b.disabled = !all; };
-    read.addEventListener('scroll', look); new ResizeObserver(look).observe(read);      // 휴대폰을 돌려 글이 다 보이게 되었을 때도 버튼이 풀린다
-    document.body.append(alertBox); look(); ok.focus({ preventScroll: true }); navigator.vibrate?.([300, 150, 300]);
+    alertBox?.remove(); alertFor = w.re;
+    alertBox = answerBox({ state, w, tag: tag(), onDone: t => { alertFor = ''; send({ by: 'crew', kind: 'ack', re: w.re }); if (t) send({ by: 'crew', kind: 'say', text: t, re: w.id }); } });
+    ding?.(); buzz();      // 확인할 때까지 beat가 되풀이한다
   }
 
   // 쓰던 화면을 지우지 않고 그 위에 알린다.
@@ -133,14 +129,14 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     if (e.pending) return ['보내는 중', 'bad'];
     const done = state.final?.[e.id]; if (e.kind === 'reply' && done) return [`했음 ${clock(when(done))}`];
     if (crew && e.kind === 'reply' && !acked(state, e.id) && pending().some(j => j.body?.kind === 'ack' && j.body.re === e.id)) return ['확인함 · 보내는 중', 'bad'];
-    return e.by === 'doctor' && e.type === 'item' ? [acked(state, e.id) ? '전달됨' : '대원 확인 전'] : null;
+    return e.by === 'doctor' && e.type === 'item' ? acked(state, e.id) ? ['전달됨'] : [`대원 확인 전${silent(e.ts, Date.now())}`, silent(e.ts, Date.now()) && 'bad'] : null;
   }
   // 한 줄에 붙는 것: 했음을 누를 수 있나, 뒤에 새 글이 있나, 예·아니요로 답할 수 있나, 의사가 아직 안 본 새 소식인가.
   const extra = (e, v) => ({ can: crew && doable(state, pending(), e.id), old: e.kind === 'reply' && laterReplies(state, e.id).length > 0, ask: crew && e.kind === 'reply' && acked(v, e.id) && !answered(v, e.id), fresh: fresh.has(`${e.type}${e.id}`) });
   function entry(e, v) {
     const t = entryText(v, e); if (!t || e.kind === 'ack') return null;      // 확인했음은 의사 글의 '전달됨'으로 보인다. 기록에는 남는다.
     const m = mark(e, v), x = extra(e, v);
-    const li = el('li', { cls: `${e.by === 'doctor' ? 'doctor' : ''} ${x.fresh ? 'fresh' : ''}` }, el('p', { cls: 'meta' }, `${clock(when(e))} ${whoOf({ ...e, by: e.type === 'patient' ? 'crew' : e.by })}`),
+    const li = el('li', { cls: `${e.by === 'doctor' ? 'doctor' : ''} ${x.fresh ? 'fresh' : ''}` }, el('p', { cls: 'meta' }, `${clock(when(e))} ${whoOf({ ...e, by: e.type === 'patient' ? 'crew' : e.by })}${!crew && e.by !== 'doctor' && delay(e) ? ` · ${delay(e)}` : ''}`),
       el('p', { cls: 'what' }, e.kind === 'photo' ? '사진' : t.filter(Boolean).join(': ')), m && el('p', { cls: `mark ${m[1] ?? ''}` }, m[0]), x.old && el('p', { cls: 'mark later' }, '뒤에 새 글이 있음'));
     if (e.kind === 'photo') { const key = e.photo; const img = el('img', { alt: '대원이 보낸 사진', hidden: true, onload: () => down1() }), put = d => { img.src = d; img.hidden = false; }; if (photos.has(key)) put(photos.get(key)); else if (!e.pending) { const get = button('사진 보기', async () => { try { const d = await room.photo(key); if (!/^data:image\/jpeg;base64,/.test(d)) throw 0; photos.set(key, d); put(d); get.remove(); } catch { get.textContent = '못 받음. 다시 누르기'; } }); li.append(get); if (!crew && !viewer) get.click(); } li.append(img); }
     if (x.ask && !x.old) li.append(answers(e.id));
@@ -149,8 +145,9 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
   }
   function draw() {
     if (!state || over) return;
+    offline = cut(down, Date.now()); minute = minutes();
     const p = pending(), v = withPending(state, p), pt = latestPatient(v), seen = doctorSeen(state), fully = seen && !unseenByDoctor(state);
-    show(head, el('div', { cls: 'head top' }, onList && button([el('span', {}, '목록'), more ? el('small', {}, `${more}곳 대기`) : null], onList, `list ${more ? 'go' : ''}`, { 'data-back': '' }), el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${fully ? 'seen' : ''}` }, crew ? (fully ? '의사가 봄' : seen ? '새로 보낸 것은 의사가 아직 안 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(state.made)}${viewer ? ' · 보기만 됩니다' : ''}`)),
+    show(head, el('div', { cls: 'head top' }, onList && button([el('span', {}, '목록'), more ? el('small', {}, `${more}곳 대기`) : null], onList, `list ${more ? 'go' : ''}`, { 'data-back': '' }), el('div', {}, el('b', {}, unit, ' ', tag()), el('p', { cls: `state ${fully ? 'seen' : ''}` }, crew ? (offline && !fully ? '끊겨서 의사가 봤는지 알 수 없음' : fully ? '의사가 봄' : seen ? '새로 보낸 것은 의사가 아직 안 봄' : '의사가 아직 안 열어 봄') : `요청 ${clock(asked(state).at)}${asked(state).delay && ` · ${asked(state).delay}`}${viewer ? ' · 보기만 됩니다' : ''}`)),
       crew ? button('종료', endForm) : !viewer && button(name ? `의사 ${name}` : '이름 적기', () => needName())));
     const t = vitalTimes(v), groups = new Map();
     for (const [l, x, ids] of vitalParts(pt?.vitals)) { const at = Math.max(...ids.map(i => t[i] ?? 0)), k = at ? clock(at) : ''; groups.set(k, [...(groups.get(k) ?? []), `${l} ${x}`]); }
@@ -161,7 +158,7 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     if (crew) show(bar, el('div', { cls: 'grid' }, button('상태 바꾸기', editForm), button('요청하기', askForm, 'go'), button('환자 정보 보내기', shareForm, 'share')));
     else if (viewer) bar.hidden = true;
     else if (!text.isConnected) show(bar, el('div', { cls: 'say' }, text, out));
-    const offText = `인터넷이 끊겼습니다. 다시 잇는 중입니다.${lastOk ? ` 마지막 연결 ${clock(lastOk)}` : ''}${p.length ? ` · 못 보낸 것 ${p.length}건은 갈 때까지 계속 보냅니다` : ''}`; offBar.hidden = !down;
+    const offText = `인터넷이 끊겼습니다. 다시 잇는 중입니다.${lastOk ? ` 마지막 연결 ${clock(lastOk)}` : ''}${p.length ? ` · 못 보낸 것 ${p.length}건은 갈 때까지 계속 보냅니다` : ''}`; offBar.hidden = !offline;
     if (offBar.firstChild?.textContent !== offText) show(offBar, el('p', {}, offText), call());
     help.hidden = crew || viewer || Object.values(v.log).some(i => i.by === 'doctor');      // 의사가 처음 답할 때까지만
     drawNudge(); down1(); refresh?.(); drawAlert();
@@ -179,9 +176,12 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
   }
   function clearNews() { fresh.clear(); news.hidden = true; document.title = pageTitle; }
   let nudgeKind = '';
+  // 끊김이 10초 이어진 순간과, 대원이 확인하지 않은 분이 바뀐 순간에 새 소식이 없어도 다시 그린다.
+  const minutes = () => (crew || !state ? '' : waiting(state).map(w => silent(w.ts, Date.now())).join());
+  const tick = setInterval(() => { if (state && !over && (cut(down, Date.now()) !== offline || minutes() !== minute)) draw(); }, 1000);
   function drawNudge() {
     if (!crew || !state) return;
-    const first = !doctorSeen(state), late = needNudge({ unseenSince, now: Date.now() }), kind = late ? 'late' : first ? 'first' : '';
+    const first = !doctorSeen(state), late = needNudge({ unseenSince, now: Date.now(), down, offline, shown: nudgeKind === 'late' }), kind = late ? 'late' : first ? 'first' : '';
     if (kind === nudgeKind) return; nudgeKind = kind; nudge.hidden = !kind;
     if (kind === 'late') show(nudge, el('p', { cls: 'note', role: 'alert' }, '의사가 1분 넘게 안 봤습니다. 문자를 다시 보내거나 전화하세요.'), el('div', { cls: 'grid' }, sms('문자 다시 보내기', 'go'), call()));
     if (kind === 'first') show(nudge, el('p', { cls: 'note' }, listed ? '의사 목록에 올렸습니다. 의사 화면이 꺼져 있을 수 있으니 문자도 보내세요.' : listed === false ? '의사 목록에 올리지 못했습니다. 링크를 꼭 문자로 보내세요.' : '링크를 문자로 보내야 의사가 볼 수 있습니다. 답은 이 화면에 뜹니다.'), sms('의사에게 문자 보내기', 'go'));
@@ -205,6 +205,7 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
       if (box.list(room.id).length) box.flush();
       takeNews(); draw(); look();
     },
+    onUp() { lastOk = Date.now(); if (down) { down = false; draw(); } },
     onDown(shut) { if (shut) closed(); else { down = true; draw(); } },
   }, { awake });
   const unsub = subscribe(e => {
@@ -219,13 +220,13 @@ export function talk(root, { role, room, box, unit, phone, link, share, opening,
     } else if (e.failed === room.id && e.lane !== 'photo') { down = true; draw(); }
   });
   const deaf = !others ? () => {} : others(n => { if (n > more) navigator.vibrate?.([300, 150, 300]); if (n !== more) { more = n; draw(); } });
-  const beat = setInterval(() => { drawNudge(); drawWake(); if (ding && !eye.here() && unseenByDoctor(state)) ding(); }, 5000);
+  const beat = setInterval(() => { drawNudge(); drawWake(); if (ding && (alertBox || !eye.here() && unseenByDoctor(state))) { ding(); if (crew) buzz(); } }, 5000);
   let lock = null, warned = 0;      // 1: 알려야 함, 2: 알렸음. 다른 안내가 떠 있으면 기다렸다가 하나씩 보여 준다.
   function drawWake() { if (warned !== 1 || !state || !help.hidden || !nudge.hidden) return; warned = 2; wake.hidden = false; setTimeout(() => { wake.hidden = true; }, 10000); }
   const keepAwake = async () => { if (document.hidden || over) return; try { lock = await navigator.wakeLock.request('screen'); wake.hidden = true; if (over) lock.release(); } catch { warned ||= 1; drawWake(); } };
   const online = () => { box.flush(); watch.now(); };
   document.addEventListener('visibilitychange', keepAwake); addEventListener('online', online); keepAwake();
-  function stop() { over = true; document.title = pageTitle; watch(); unsub(); deaf(); clearInterval(beat); for (const t of TOUCH) document.removeEventListener(t, touch, { capture: true }); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
+  function stop() { over = true; document.title = pageTitle; watch(); unsub(); deaf(); clearInterval(beat); clearInterval(tick); for (const t of TOUCH) document.removeEventListener(t, touch, { capture: true }); lock?.release?.(); document.removeEventListener('visibilitychange', keepAwake); removeEventListener('online', online); document.querySelectorAll('.sheet').forEach(x => x.remove()); root.classList.remove('talk'); }
   function closed() { if (over) return; const left = text?.value.trim(); stop(); onClosed(left); }
   if (opening) { const a = sms('문자', ''); a.hidden = true; root.append(a); a.click(); a.remove(); }
   return stop;

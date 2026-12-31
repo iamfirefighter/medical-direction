@@ -1,7 +1,7 @@
 // 화면과 기록에 쓰는 글. 투여·취소·확인은 무엇에 대한 것인지까지 적는다.
 import { ASKS } from './choices.js';
 import { sentence, changes } from './sentence.js';
-import { timeline, patients, when } from './thread.js';
+import { timeline, patients, when, asked } from './thread.js';
 const two = n => String(n).padStart(2, '0');
 export const clock = ts => { const d = new Date(ts); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 export const drugText = d => `${d.drug} ${d.dose}${d.unit} ${d.route}`;
@@ -26,7 +26,7 @@ export function entryText(state, e) {
   return [{ reply: '답', drug: '허락', care: '처치 지시', no: '안 됨', more: '질문', say: '말' }[e.kind] ?? '', bodyOf(e)];
 }
 export function recordText(state) {
-  const d = new Date(state.made), first = patients(state)[0];
+  const d = new Date(asked(state).at), first = patients(state)[0];
   const lines = timeline(state).map(e => { const t = entryText(state, e); return t && `${clock(when(e))} ${whoOf({ ...e, by: e.type === 'patient' ? 'crew' : e.by })} ${t[0]}${t[1] ? `: ${t[1]}` : ''}${e.pending ? ' (아직 못 올림)' : ''}`; });
   return [`항공 의료지도 기록 ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, first && sentence(state.unit, first), '', ...lines].filter(x => x !== null && x !== undefined && x !== false).join('\n');
 }
